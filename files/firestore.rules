@@ -1,0 +1,84 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper function to check if user email is from SRMAP
+    function isSRMAPEmail() {
+      return request.auth != null && 
+             request.auth.token.email.matches('.*@srmap[.]edu[.]in$');
+    }
+    
+    // Helper function to check if user owns the document
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+    
+    // Users collection
+    match /users/{userId} {
+      // Anyone with SRMAP email can read user profiles
+      allow read: if isSRMAPEmail();
+      
+      // Users can create their own profile
+      allow create: if isSRMAPEmail() && 
+                      isOwner(request.resource.data.uid);
+      
+      // Users can update their own profile
+      allow update: if isSRMAPEmail() && 
+                      isOwner(resource.data.uid);
+      
+      // Users can delete their own profile
+      allow delete: if isSRMAPEmail() && 
+                      isOwner(resource.data.uid);
+    }
+    
+    // Posts collection
+    match /posts/{postId} {
+      // Anyone with SRMAP email can read posts
+      allow read: if isSRMAPEmail();
+      
+      // Users can create posts with required fields
+      allow create: if isSRMAPEmail() && 
+                      request.resource.data.userId == request.auth.uid &&
+                      request.resource.data.userEmail == request.auth.token.email &&
+                      request.resource.data.type in ['lost', 'found'] &&
+                      request.resource.data.itemName is string &&
+                      request.resource.data.category is string &&
+                      request.resource.data.description is string &&
+                      request.resource.data.imageUrl is string;
+      
+      // Users can update their own posts or claim others' posts
+      allow update: if isSRMAPEmail() && 
+                      (isOwner(resource.data.userId) || 
+                       (request.resource.data.claimedBy == request.auth.uid && 
+                        resource.data.claimedBy == null));
+      
+      // Users can delete their own posts
+      allow delete: if isSRMAPEmail() && 
+                      isOwner(resource.data.userId);
+    }
+    
+    // Reports collection (for spam/fake posts)
+    match /reports/{reportId} {
+      // Anyone with SRMAP email can read and create reports
+      allow read, create: if isSRMAPEmail();
+      
+      // Only admins can update/delete reports
+      allow update, delete: if false; // Reserved for admin
+    }
+  }
+}
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Posts images
+    match /posts/{allPaths=**} {
+      // Allow SRMAP users to upload images
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && 
+                     request.auth.token.email.matches('.*@srmap[.]edu[.]in$') &&
+                     request.resource.size < 10 * 1024 * 1024 && // 10MB max
+                     request.resource.contentType.matches('image/.*');
+    }
+  }
+}
